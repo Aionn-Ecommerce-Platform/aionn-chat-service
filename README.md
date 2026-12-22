@@ -41,7 +41,7 @@ Service map:
 - **Offline notifications:** when a message is sent, `MessageSentListener` resolves recipient user IDs (mapping merchant IDs to owners) and publishes `MessageSentIntegrationEvent` only for recipients not currently online; notification service then dispatches the push/inbox notification.
 - **Presence:** Redis-backed online/last-seen state with TTL and scheduled refresh; public `GET /api/v1/presence/users/{userId}` returns online flag and last-seen time.
 - **Merchant auto-reply:** per-merchant auto-reply config (enabled flag, greeting, away message, working-hour start/end, working days); messages outside working hours/timezone use the away flow.
-- **Blocks and media:** block/unblock users and list my blocks; authenticated request for chat-image upload signature with allowed formats and max file size validation.
+- **Blocks and media:** block/unblock users and list my blocks; authenticated request for a chat-image upload signature that returns signed Cloudinary parameters plus `maxFileSize` and allowed formats as metadata. The endpoint accepts no file or size and does not enforce the size limit server-side; clients and Cloudinary upload settings must apply those limits.
 
 ## API surface
 
@@ -50,7 +50,8 @@ All REST responses use the shared `ApiResponse<T>` envelope. Protected endpoints
 | Route group | Purpose |
 | --- | --- |
 | `/api/v1/chat/conversations` | Start buyer↔merchant conversation, `/support` start/get support conversation, list mine, unread counts, admin list, get, mark read, archive/unarchive, join support. |
-| `/api/v1/chat/conversations/{conversationId}/messages`, `/api/v1/chat/messages/{messageId}/**` | Send/list messages, mark delivered/read, recall, set typing. |
+| `/api/v1/chat/conversations/{conversationId}/messages`, `/api/v1/chat/messages/{messageId}/**` | Send/list messages, mark delivered/read, recall. |
+| `/api/v1/chat/conversations/{conversationId}/typing` | Set typing state (`POST`). |
 | `/api/v1/chat/merchants/{merchantId}/auto-reply` | Get/update merchant auto-reply config (authenticated owner). |
 | `/api/v1/chat/blocks` | Block/unblock users and list my blocks (authenticated). |
 | `/api/v1/chat/media/upload-signatures/image` | Signed Cloudinary upload parameters for chat images (authenticated). |
@@ -94,24 +95,31 @@ Secrets are supplied through environment variables (local `envs/chat.env`; Kuber
 
 ## Development
 
-Requires Java 21. Tests use JUnit 5, Spring slices, Testcontainers for the full Spring context smoke test, and shared test support.
+Requires Java 21 and a working Docker-compatible container runtime (`ServiceContextSmokeTest` starts PostgreSQL and Redis with Testcontainers). Tests use JUnit 5, Spring slices, Testcontainers for the full Spring context smoke test, and shared test support. The build resolves `com.aionn.platform:shared-*` artifacts from GitHub Packages or `mavenLocal`; set `GITHUB_ACTOR` and `GITHUB_TOKEN` (or Gradle properties `gpr.user`/`gpr.key`) before building a clean checkout, or install the shared artifacts to `mavenLocal`.
 
 ```bash
+chmod +x ./gradlew
 ./gradlew test
 ./gradlew bootRun
 ./gradlew bootJar
 ```
 
-Build and run the container image (the Dockerfile copies the already-built boot jar):
+Build and run the container image (the Dockerfile copies the already-built boot jar). The example joins the workspace Compose network `aionn_default` (project name `aionn`) so `postgres-chat`, `redis`, `kafka`, `aionn-discovery`, and other service names resolve; start the Compose dependencies first and set the placeholder values locally:
 
 ```bash
+chmod +x ./gradlew
+export POSTGRES_PASSWORD='change-me'
+export REDIS_PASSWORD='redis'
 ./gradlew bootJar
 docker build -t aionn-chat-service .
-docker run --rm -p 8090:8090 \
+docker run --rm -p 8090:8090 --network aionn_default \
   -e POSTGRES_HOST=postgres-chat \
   -e POSTGRES_USER=aionn_chat_app \
-  -e POSTGRES_PASSWORD=<secret> \
+  -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
   -e REDIS_HOST=redis \
+  -e REDIS_PASSWORD="$REDIS_PASSWORD" \
+  -e EUREKA_URL=http://aionn-discovery:8761/eureka/ \
+  -e SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092 \
   aionn-chat-service
 ```
 
