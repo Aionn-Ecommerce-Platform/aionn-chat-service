@@ -18,7 +18,9 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.aionn.chat.infrastructure.persistence.entity.UserBlockEntity;
+import jakarta.persistence.EntityManager;
 import java.time.Instant;
+import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -54,20 +56,34 @@ class UserBlockRepositoryIntegrationTest {
     private com.aionn.chat.infrastructure.persistence.repository.UserBlockRepository repository;
     @Autowired
     private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private EntityManager entityManager;
 
     @Test
     void savesAndQueriesUserBlocksOnMigratedPostgres() {
-        UserBlockEntity entity = UserBlockEntity.builder()
+        UserBlockEntity older = UserBlockEntity.builder()
                 .blockId("block-1").blockerId("user-1").blockedId("merchant-1")
                 .reason("spam").active(true).version(0L).build();
-
-        repository.saveAndFlush(entity);
+        UserBlockEntity newer = UserBlockEntity.builder()
+                .blockId("block-2").blockerId("user-1").blockedId("merchant-2")
+                .reason("abuse").active(true).version(0L).build();
+        UserBlockEntity inactive = UserBlockEntity.builder()
+                .blockId("block-3").blockerId("user-1").blockedId("merchant-3")
+                .reason("unblocked").active(false).version(0L).build();
+        repository.saveAllAndFlush(List.of(older, newer, inactive));
+        jdbcTemplate.update("UPDATE chat_user_blocks SET created_at = NOW() - INTERVAL '2 hours' WHERE block_id = 'block-1'");
+        jdbcTemplate.update("UPDATE chat_user_blocks SET created_at = NOW() - INTERVAL '1 hour' WHERE block_id = 'block-2'");
+        jdbcTemplate.update("UPDATE chat_user_blocks SET created_at = NOW() WHERE block_id = 'block-3'");
+        entityManager.clear();
 
         assertThat(repository.existsByBlockerIdAndBlockedIdAndActiveTrue("user-1", "merchant-1")).isTrue();
         assertThat(repository.findByBlockerIdAndBlockedIdAndActiveTrue("user-1", "merchant-1"))
                 .map(UserBlockEntity::getBlockId).contains("block-1");
+        assertThat(repository.existsByBlockerIdAndBlockedIdAndActiveTrue("user-1", "merchant-3")).isFalse();
+        assertThat(repository.findByBlockerIdAndBlockedIdAndActiveTrue("user-1", "merchant-3")).isEmpty();
         assertThat(repository.findByBlockerIdOrderByCreatedAtDesc("user-1"))
-                .extracting(UserBlockEntity::getBlockId).containsExactly("block-1");
+                .extracting(UserBlockEntity::getBlockId)
+                .containsExactly("block-3", "block-2", "block-1");
     }
 
     @Test
