@@ -59,7 +59,7 @@ public class AccountDeletionListener {
                 """, userId);
         int blocks = jdbcTemplate.update(
                 "DELETE FROM chat_user_blocks WHERE blocker_id = ? OR blocked_id = ?", userId, userId);
-        log.info("Account {} deleted: erased {} conversations, {} sent messages, refreshed {} summaries, {} blocks",
-                userId, conversations, sent, updatedSummaries, blocks);
+        log.info("Account deleted: erased {} conversations, {} sent messages, refreshed {} summaries, {} blocks",
+                conversations, sent, updatedSummaries, blocks);
     }
 }
